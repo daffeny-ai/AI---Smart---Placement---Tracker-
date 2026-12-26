@@ -418,7 +418,7 @@ if not st.session_state.admin:
         "The percentage measures text similarity, not the probability of getting hired."
     )
 
-    elif page == "Placement Deadlines":
+elif page == "Placement Deadlines":
         st.header("Placement Deadlines")
 
         deadlines = con.execute(
