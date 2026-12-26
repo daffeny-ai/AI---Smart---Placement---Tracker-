@@ -330,44 +330,93 @@ if not st.session_state.admin:
             st.info("You have not applied for any jobs.")
 
     elif page == "Skill Matching":
-        st.header("Skill Matching")
+        st.header("AI-Based Job Recommendations")
 
-        user = con.execute(
-            "SELECT skills FROM users WHERE username=?",
-            (username,)
-        ).fetchone()
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
 
-        student_skills = {
-            x.strip().lower()
-            for x in (user[0] or "").split(",") if x.strip()
-        }
+    user = con.execute(
+        "SELECT skills FROM users WHERE username=?",
+        (username,)
+    ).fetchone()
 
-        jobs = con.execute("SELECT * FROM jobs").fetchall()
+    student_skills = {
+        x.strip().lower()
+        for x in (user[0] or "").split(",") if x.strip()
+    }
 
-        if not jobs:
-            st.info("No job opportunities available.")
-        elif not student_skills:
-            st.warning("Add your skills in My Profile first.")
-        else:
-            for job in jobs:
-                required = {
-                    x.strip().lower()
-                    for x in (job[3] or "").split(",") if x.strip()
-                }
+    jobs = con.execute("SELECT * FROM jobs").fetchall()
 
-                matched = student_skills.intersection(required)
+    if not jobs:
+        st.info("No job opportunities available.")
 
-                with st.container(border=True):
-                    st.subheader(job[1])
-                    st.write("Required skills:", job[3])
-                    st.write(
-                        "Your matching skills:",
-                        ", ".join(sorted(matched)) if matched else "None"
-                    )
-                    st.write(
-                        "Number of matching skills:",
-                        len(matched)
-                    )
+    elif not student_skills:
+        st.warning("Add your skills in My Profile first.")
+
+    else:
+        student_text = " ".join(sorted(student_skills))
+
+        job_texts = [
+            f"{job[2] or ''} {job[3] or ''}"
+            for job in jobs
+        ]
+
+        documents = [student_text] + job_texts
+
+        vectorizer = TfidfVectorizer(
+            token_pattern=r"(?u)\b\w+\b"
+        )
+
+        matrix = vectorizer.fit_transform(documents)
+
+        scores = cosine_similarity(
+            matrix[0:1],
+            matrix[1:]
+        )[0]
+
+        results = sorted(
+            zip(jobs, scores),
+            key=lambda item: item[1],
+            reverse=True
+        )
+
+        st.subheader("Recommended Jobs")
+
+        for job, score in results:
+
+            required = {
+                x.strip().lower()
+                for x in (job[3] or "").split(",") if x.strip()
+            }
+
+            matched = student_skills.intersection(required)
+            missing = required - student_skills
+
+            with st.container(border=True):
+
+                st.subheader(job[1])
+
+                st.write("Role:", job[2])
+
+                st.write(
+                    "AI Text Similarity:",
+                    f"{score * 100:.1f}%"
+                )
+
+                st.write(
+                    "Your matching skills:",
+                    ", ".join(sorted(matched)) if matched else "None"
+                )
+
+                st.write(
+                    "Skills you can learn:",
+                    ", ".join(sorted(missing)) if missing else "None"
+                )
+
+    st.caption(
+        "This recommendation uses TF-IDF and cosine similarity. "
+        "The percentage measures text similarity, not the probability of getting hired."
+    )
 
     elif page == "Placement Deadlines":
         st.header("Placement Deadlines")
