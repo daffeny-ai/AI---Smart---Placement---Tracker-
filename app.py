@@ -449,8 +449,8 @@ elif page == "Placement Deadlines":
             st.write("**Role:**", item[2])
             st.write("**Deadline:**", item[3])
             st.divider()
-
-    con.close()
+            
+        con.close()
 
 # ---------------- ADMIN DASHBOARD ----------------
 
