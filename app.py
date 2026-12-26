@@ -894,4 +894,186 @@ else:
 
                 st.write("**Username:**", record[2])
 
-                st.write("**Company:**", r
+                st.write("**Company:**", record[3])
+
+                st.write("**Role:**", record[4])
+
+                statuses = [
+                    "Applied",
+                    "Shortlisted",
+                    "Selected",
+                    "Rejected"
+                ]
+
+                current_status = (
+                    record[5]
+                    if record[5] in statuses
+                    else "Applied"
+                )
+
+                status = st.selectbox(
+                    "Application Status",
+                    statuses,
+                    index=statuses.index(current_status),
+                    key=f"status{record[0]}"
+                )
+
+                if st.button(
+                    "Update Status",
+                    key=f"update{record[0]}"
+                ):
+
+                    con.execute(
+                        """
+                        UPDATE applications
+                        SET status=?
+                        WHERE id=?
+                        """,
+                        (status, record[0])
+                    )
+
+                    con.commit()
+
+                    st.success("Status updated!")
+
+                    st.rerun()
+
+    # MANAGE DEADLINES
+
+    elif page == "Manage Deadlines":
+
+        st.header("Manage Placement Deadlines")
+
+        with st.form("add_deadline"):
+
+            company = st.text_input("Company")
+
+            role = st.text_input("Role")
+
+            deadline = st.date_input("Deadline")
+
+            add = st.form_submit_button("Add Deadline")
+
+            if add:
+
+                if company and role:
+
+                    con.execute(
+                        """
+                        INSERT INTO deadlines
+                        (company,role,deadline)
+                        VALUES (?,?,?)
+                        """,
+                        (
+                            company,
+                            role,
+                            str(deadline)
+                        )
+                    )
+
+                    con.commit()
+
+                    st.success("Deadline added!")
+
+                    st.rerun()
+
+                else:
+
+                    st.error("Enter company and role.")
+
+        st.subheader("Existing Deadlines")
+
+        records = con.execute(
+            "SELECT * FROM deadlines"
+        ).fetchall()
+
+        for item in records:
+
+            st.write(
+                item[1],
+                "-",
+                item[2],
+                "-",
+                item[3]
+            )
+
+            if st.button(
+                "Delete Deadline",
+                key=f"deldeadline{item[0]}"
+            ):
+
+                con.execute(
+                    "DELETE FROM deadlines WHERE id=?",
+                    (item[0],)
+                )
+
+                con.commit()
+
+                st.rerun()
+
+    # CHANGE ADMIN PASSWORD
+
+    elif page == "Change Admin Password":
+
+        st.header("Change Admin Password")
+
+        old = st.text_input(
+            "Current Password",
+            type="password"
+        )
+
+        new = st.text_input(
+            "New Password",
+            type="password"
+        )
+
+        confirm = st.text_input(
+            "Confirm New Password",
+            type="password"
+        )
+
+        if st.button("Change Password"):
+
+            saved = con.execute(
+                "SELECT value FROM settings WHERE key=?",
+                ("admin_password",)
+            ).fetchone()
+
+            if hashlib.sha256(
+                old.encode()
+            ).hexdigest() != saved[0]:
+
+                st.error("Incorrect current password.")
+
+            elif len(new) < 8:
+
+                st.error(
+                    "New password must have at least 8 characters."
+                )
+
+            elif new != confirm:
+
+                st.error("Passwords do not match.")
+
+            else:
+
+                hashed = hashlib.sha256(
+                    new.encode()
+                ).hexdigest()
+
+                con.execute(
+                    """
+                    UPDATE settings
+                    SET value=?
+                    WHERE key=?
+                    """,
+                    (hashed, "admin_password")
+                )
+
+                con.commit()
+
+                st.success(
+                    "Admin password changed successfully!"
+                )
+
+    con.close()
