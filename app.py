@@ -16,6 +16,54 @@ st.set_page_config(
     layout="wide"
 )
 
+st.markdown("""
+<style>
+.stApp {
+    background-color: #101010;
+    color: #F5F5F5;
+}
+
+[data-testid="stSidebar"] {
+    background-color: #1A1A1A;
+}
+
+h1, h2, h3 {
+    color: #D4AF37 !important;
+}
+
+p, label, span {
+    color: #F5F5F5;
+}
+
+.stButton > button {
+    background-color: #D4AF37;
+    color: #101010;
+    border: none;
+    border-radius: 8px;
+    font-weight: bold;
+}
+
+.stButton > button:hover {
+    background-color: #F2D675;
+    color: #101010;
+    border: none;
+}
+
+[data-testid="stMetric"] {
+    background-color: #1A1A1A;
+    border: 1px solid #D4AF37;
+    padding: 15px;
+    border-radius: 10px;
+}
+
+input, textarea {
+    background-color: #222222 !important;
+    color: white !important;
+}
+
+</style>
+""", unsafe_allow_html=True)
+
 DB_NAME = "placement_tracker.db"
 
 # ------------------------- DATABASE -------------------------
