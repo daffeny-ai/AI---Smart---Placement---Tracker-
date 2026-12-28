@@ -19,16 +19,16 @@ st.set_page_config(
 st.markdown("""
 <style>
 .stApp {
-    background-color: #101010;
+    background-color: #07182E;
     color: #F5F5F5;
 }
 
 [data-testid="stSidebar"] {
-    background-color: #1A1A1A;
+    background-color: #3B2418;
 }
 
 h1, h2, h3 {
-    color: #D4AF37 !important;
+    color: #E6C27A !important;
 }
 
 p, label, span {
@@ -36,7 +36,7 @@ p, label, span {
 }
 
 .stButton > button {
-    background-color: #D4AF37;
+    background-color: #B8864B;
     color: #101010;
     border: none;
     border-radius: 8px;
@@ -44,13 +44,13 @@ p, label, span {
 }
 
 .stButton > button:hover {
-    background-color: #F2D675;
+    background-color: #E6C27A;
     color: #101010;
     border: none;
 }
 
 [data-testid="stMetric"] {
-    background-color: #1A1A1A;
+    background-color: #3B2418;
     border: 1px solid #D4AF37;
     padding: 15px;
     border-radius: 10px;
