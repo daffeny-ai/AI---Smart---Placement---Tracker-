@@ -536,7 +536,7 @@ else:
                 )
                 profile_semester = st.selectbox(
                     "Semester", list(range(1, 9)),
-                    index=max(0, min(7, int(student["semester"] o.              
+                    index=max(0, min(7, int(student["semester"] or 1) -1))              
                 )
                 profile_cgpa = st.number_input(
                     "CGPA", 0.0, 10.0, float(student["cgpa"] or 0), 0.1
