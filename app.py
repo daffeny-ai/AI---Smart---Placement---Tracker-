@@ -537,3 +537,104 @@ else:
                 profile_semester = st.selectbox(
                     "Semester", list(range(1, 9)),
                     index=max(0, min(7, int(student["semester"] o
+
+                )
+                profile_cgpa = st.number_input(
+                    "CGPA", 0.0, 10.0, float(student["cgpa"] or 0), 0.1
+                )
+                profile_skills = st.text_input("Skills (comma-separated)", student["skills"] or "")
+                profile_submit = st.form_submit_button("Save Profile")
+
+            if profile_submit:
+                update_student(
+                    user["username"], profile_name.strip(), profile_branch,
+                    profile_semester, profile_cgpa, profile_skills.strip()
+                )
+                st.success("Profile updated successfully.")
+                st.rerun()
+
+        with student_tabs[2]:
+            st.subheader("Job Opportunities")
+            jobs = get_jobs()
+            if jobs:
+                for job in jobs:
+                    job_id, company, role, description, branch, min_cgpa, req_skills, deadline = job
+                    with st.container(border=True):
+                        st.markdown(f"### {role} — {company}")
+                        st.write(description or "No description provided.")
+                        st.write(f"Eligible branch: {branch}")
+                        st.write(f"Minimum CGPA: {min_cgpa}")
+                        st.write(f"Required skills: {req_skills or 'Not specified'}")
+                        st.write(f"Deadline: {deadline}")
+
+                        eligible = is_eligible(student, job)
+                        if eligible:
+                            st.success("You meet the branch, CGPA and deadline criteria.")
+                        else:
+                            st.warning("You do not currently meet all eligibility criteria.")
+                        if st.button("Apply", key=f"apply_{job_id}", disabled=not eligible):
+                            ok, message = apply_for_job(user["username"], job_id)
+                            if ok:
+                                st.success(message)
+                            else:
+                                st.warning(message)
+            else:
+                st.info("No job opportunities available at the moment.")
+
+        with student_tabs[3]:
+            st.subheader("My Applications")
+            my_apps = get_student_applications(user["username"])
+            if my_apps:
+                st.dataframe(
+                    [{
+                        "Company": a[1], "Role": a[2], "Applied on": a[3],
+                        "Status": a[4], "Deadline": a[5]
+                    } for a in my_apps],
+                    use_container_width=True,
+                    hide_index=True
+                )
+            else:
+                st.info("You have not applied for any jobs.")
+
+        with student_tabs[4]:
+            st.subheader("Skill Matching")
+            st.write("Compare the skills in your profile with the skills requested by a company.")
+            jobs = get_jobs()
+            if jobs:
+                selected_job_id = st.selectbox(
+                    "Select a job",
+                    [j[0] for j in jobs],
+                    format_func=lambda x: next(
+                        f"{j[1]} — {j[2]}" for j in jobs if j[0] == x
+                    )
+                )
+                selected_job = next(j for j in jobs if j[0] == selected_job_id)
+                percentage, matched, missing = skill_match(
+                    student["skills"] or "", selected_job[6] or ""
+                )
+                st.metric("Skill match", f"{percentage}%")
+                st.write("**Matching skills:** " + (", ".join(matched) if matched else "None yet"))
+                st.write("**Skills you can learn:** " + (", ".join(missing) if missing else "No missing listed skills"))
+                st.caption("This is a basic keyword-overlap recommendation, not a trained machine-learning model.")
+            else:
+                st.info("Skill matching will appear after the admin adds job opportunities.")
+
+        with student_tabs[5]:
+            st.subheader("Consent Form")
+            st.write(
+                "I agree that my placement profile and application information "
+                "may be used by the placement department for campus recruitment activities."
+            )
+            st.write("Latest consent status: " +
+                     ("Accepted" if consent_status(user["username"]) else "Not accepted"))
+            consent_choice = st.checkbox(
+                "I have read and agree to the statement above.",
+                key="consent_checkbox"
+            )
+            if st.button("Submit Consent"):
+                save_consent(user["username"], consent_choice)
+                st.success("Consent response saved.")
+                st.rerun()
+
+st.divider()
+st.caption("Academic prototype. Use sample data for demonstrations; do not enter sensitive personal information.")
