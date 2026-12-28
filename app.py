@@ -29,36 +29,76 @@ st.markdown("""
 
 h1, h2, h3 {
     color: #E6C27A !important;
+    font-weight: 800;
+    letter-spacing: 0.5px;
 }
 
-p, label, span {
-    color: #F5F5F5;
+p, label {
+    color: #F2F2F2;
 }
 
 .stButton > button {
-    background-color: #B8864B;
-    color: #101010;
-    border: none;
-    border-radius: 8px;
-    font-weight: bold;
+    background: linear-gradient(135deg, #B8864B, #E6C27A);
+    color: #07182E !important;
+    border: 1px solid #E6C27A;
+    border-radius: 12px;
+    padding: 10px 20px;
+    font-weight: 700;
+    transition: 0.3s ease;
 }
 
 .stButton > button:hover {
-    background-color: #E6C27A;
-    color: #101010;
-    border: none;
+    background: #F1D69B;
+    color: #3B2418 !important;
+    border: 1px solid #F1D69B;
+    transform: translateY(-2px);
 }
 
 [data-testid="stMetric"] {
-    background-color: #3B2418;
-    border: 1px solid #D4AF37;
-    padding: 15px;
-    border-radius: 10px;
+    background: linear-gradient(135deg, #102744, #3B2418);
+    border: 1px solid #D6A85F;
+    padding: 22px;
+    border-radius: 16px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
 }
 
 input, textarea {
-    background-color: #222222 !important;
-    color: white !important;
+    background-color: #102744 !important;
+    color: #FFFFFF !important;
+    border: 1px solid #B8864B !important;
+    border-radius: 10px !important;
+}
+
+input:focus, textarea:focus {
+    border: 1px solid #E6C27A !important;
+    box-shadow: 0 0 6px rgba(230,194,122,0.4);
+}
+
+/* Premium layout */
+.block-container {
+    padding-top: 2rem;
+    padding-bottom: 2rem;
+    max-width: 1200px;
+}
+
+/* Elegant section dividers */
+hr {
+    border-color: #B8864B;
+}
+
+/* Premium links */
+a {
+    color: #E6C27A !important;
+}
+
+/* Smooth card corners */
+div[data-testid="stContainer"] {
+    border-radius: 14px;
+}
+
+/* Sidebar text */
+[data-testid="stSidebar"] * {
+    color: #F5E6D3;
 }
 
 </style>
