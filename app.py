@@ -2,1078 +2,538 @@ import streamlit as st
 import sqlite3
 import hashlib
 import secrets
-from datetime import date
+from datetime import date, datetime
+
+# ============================================================
+# AI-POWERED SMART PLACEMENT TRACKER
+# Beginner-friendly implementation inspired by:
+# "Campus Recruitment Management System", Pratheek T M (2024)
+# ============================================================
 
 st.set_page_config(
-    page_title="Smart Placement Tracker",
+    page_title="AI-Powered Smart Placement Tracker",
     page_icon="🎓",
     layout="wide"
 )
 
-DB = "placement.db"
+DB_NAME = "placement_tracker.db"
 
+# ------------------------- DATABASE -------------------------
 
-# ==========================================
-# DATABASE CONNECTION
-# ==========================================
+def get_connection():
+    return sqlite3.connect(DB_NAME, check_same_thread=False)
 
-def connect():
-    return sqlite3.connect(DB)
-
-
-def setup():
-    con = connect()
+def setup_database():
+    con = get_connection()
     cur = con.cursor()
 
     cur.execute("""
-    CREATE TABLE IF NOT EXISTS users(
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT,
-        username TEXT UNIQUE,
-        password TEXT,
-        salt TEXT,
-        branch TEXT DEFAULT '',
-        semester TEXT DEFAULT '',
-        cgpa REAL DEFAULT 0,
-        skills TEXT DEFAULT ''
-    )
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            salt TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'student',
+            branch TEXT DEFAULT '',
+            semester INTEGER DEFAULT 1,
+            cgpa REAL DEFAULT 0,
+            skills TEXT DEFAULT ''
+        )
     """)
 
     cur.execute("""
-    CREATE TABLE IF NOT EXISTS jobs(
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company TEXT,
-        role TEXT,
-        skills TEXT,
-        deadline TEXT
-    )
+        CREATE TABLE IF NOT EXISTS jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company TEXT NOT NULL,
+            role TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            required_branch TEXT DEFAULT 'Any',
+            minimum_cgpa REAL DEFAULT 0,
+            required_skills TEXT DEFAULT '',
+            deadline TEXT NOT NULL,
+            created_by TEXT NOT NULL
+        )
     """)
 
     cur.execute("""
-    CREATE TABLE IF NOT EXISTS applications(
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        username TEXT,
-        job_id INTEGER,
-        status TEXT DEFAULT 'Applied'
-    )
+        CREATE TABLE IF NOT EXISTS applications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            job_id INTEGER NOT NULL,
+            applied_on TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'Applied',
+            UNIQUE(username, job_id),
+            FOREIGN KEY(job_id) REFERENCES jobs(id)
+        )
     """)
 
     cur.execute("""
-    CREATE TABLE IF NOT EXISTS deadlines(
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company TEXT,
-        role TEXT,
-        deadline TEXT
-    )
+        CREATE TABLE IF NOT EXISTS consents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            consent_text TEXT NOT NULL,
+            accepted INTEGER NOT NULL,
+            accepted_on TEXT NOT NULL
+        )
     """)
 
-    cur.execute("""
-    CREATE TABLE IF NOT EXISTS settings(
-        key TEXT PRIMARY KEY,
-        value TEXT
-    )
-    """)
-
-    default_password = hashlib.sha256(
-        b"Admin@123"
-    ).hexdigest()
-
-    cur.execute(
-        "INSERT OR IGNORE INTO settings VALUES (?,?)",
-        ("admin_password", default_password)
-    )
+    # Create a default administrator account once.
+    cur.execute("SELECT id FROM users WHERE username = ?", ("admin",))
+    if cur.fetchone() is None:
+        salt = secrets.token_hex(16)
+        password_hash = hashlib.sha256(("Admin@123" + salt).encode()).hexdigest()
+        cur.execute("""
+            INSERT INTO users
+            (name, username, password_hash, salt, role)
+            VALUES (?, ?, ?, ?, ?)
+        """, ("Placement Administrator", "admin", password_hash, salt, "admin"))
 
     con.commit()
     con.close()
 
-
-# ==========================================
-# PASSWORD SECURITY
-# ==========================================
-
 def hash_password(password, salt):
-    return hashlib.pbkdf2_hmac(
-        "sha256",
-        password.encode(),
-        salt.encode(),
-        100000
-    ).hex()
+    return hashlib.sha256((password + salt).encode()).hexdigest()
 
+def create_user(name, username, password, branch, semester, cgpa, skills):
+    con = get_connection()
+    cur = con.cursor()
+    salt = secrets.token_hex(16)
+    password_hash = hash_password(password, salt)
+    try:
+        cur.execute("""
+            INSERT INTO users
+            (name, username, password_hash, salt, role, branch, semester, cgpa, skills)
+            VALUES (?, ?, ?, ?, 'student', ?, ?, ?, ?)
+        """, (name, username, password_hash, salt, branch, semester, cgpa, skills))
+        con.commit()
+        return True, "Account created successfully. Please log in."
+    except sqlite3.IntegrityError:
+        return False, "That username already exists. Choose another one."
+    finally:
+        con.close()
 
-setup()
+def authenticate(username, password, role):
+    con = get_connection()
+    cur = con.cursor()
+    cur.execute("""
+        SELECT name, username, password_hash, salt, role
+        FROM users WHERE username = ?
+    """, (username,))
+    user = cur.fetchone()
+    con.close()
 
+    if not user:
+        return None
+    name, saved_username, saved_hash, salt, saved_role = user
+    if hash_password(password, salt) == saved_hash and saved_role == role:
+        return {"name": name, "username": saved_username, "role": saved_role}
+    return None
 
-# ==========================================
-# SESSION SETTINGS
-# ==========================================
+def get_student(username):
+    con = get_connection()
+    cur = con.cursor()
+    cur.execute("""
+        SELECT name, branch, semester, cgpa, skills
+        FROM users WHERE username = ?
+    """, (username,))
+    row = cur.fetchone()
+    con.close()
+    if row:
+        return {
+            "name": row[0], "branch": row[1], "semester": row[2],
+            "cgpa": row[3], "skills": row[4]
+        }
+    return None
 
-if "logged_in" not in st.session_state:
-    st.session_state.logged_in = False
+def update_student(username, name, branch, semester, cgpa, skills):
+    con = get_connection()
+    cur = con.cursor()
+    cur.execute("""
+        UPDATE users
+        SET name=?, branch=?, semester=?, cgpa=?, skills=?
+        WHERE username=? AND role='student'
+    """, (name, branch, semester, cgpa, skills, username))
+    con.commit()
+    con.close()
 
-if "username" not in st.session_state:
-    st.session_state.username = ""
+def add_job(company, role, description, branch, minimum_cgpa,
+            required_skills, deadline, created_by):
+    con = get_connection()
+    cur = con.cursor()
+    cur.execute("""
+        INSERT INTO jobs
+        (company, role, description, required_branch, minimum_cgpa,
+         required_skills, deadline, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (company, role, description, branch, minimum_cgpa,
+          required_skills, str(deadline), created_by))
+    con.commit()
+    con.close()
 
-if "admin" not in st.session_state:
-    st.session_state.admin = False
+def get_jobs():
+    con = get_connection()
+    cur = con.cursor()
+    cur.execute("""
+        SELECT id, company, role, description, required_branch,
+               minimum_cgpa, required_skills, deadline
+        FROM jobs ORDER BY deadline
+    """)
+    rows = cur.fetchall()
+    con.close()
+    return rows
 
+def apply_for_job(username, job_id):
+    con = get_connection()
+    cur = con.cursor()
+    try:
+        cur.execute("""
+            INSERT INTO applications (username, job_id, applied_on, status)
+            VALUES (?, ?, ?, 'Applied')
+        """, (username, job_id, str(date.today())))
+        con.commit()
+        return True, "Application submitted successfully."
+    except sqlite3.IntegrityError:
+        return False, "You have already applied for this job."
+    finally:
+        con.close()
 
-# ==========================================
-# APPLICATION TITLE
-# ==========================================
+def get_student_applications(username):
+    con = get_connection()
+    cur = con.cursor()
+    cur.execute("""
+        SELECT a.id, j.company, j.role, a.applied_on, a.status,
+               j.deadline, j.id
+        FROM applications a
+        JOIN jobs j ON a.job_id = j.id
+        WHERE a.username = ?
+        ORDER BY a.id DESC
+    """, (username,))
+    rows = cur.fetchall()
+    con.close()
+    return rows
+
+def get_all_applications():
+    con = get_connection()
+    cur = con.cursor()
+    cur.execute("""
+        SELECT a.id, u.name, u.username, j.company, j.role,
+               a.applied_on, a.status, u.branch, u.cgpa
+        FROM applications a
+        JOIN users u ON a.username = u.username
+        JOIN jobs j ON a.job_id = j.id
+        ORDER BY a.id DESC
+    """)
+    rows = cur.fetchall()
+    con.close()
+    return rows
+
+def update_application_status(application_id, status):
+    con = get_connection()
+    cur = con.cursor()
+    cur.execute("UPDATE applications SET status=? WHERE id=?",
+                (status, application_id))
+    con.commit()
+    con.close()
+
+def save_consent(username, accepted):
+    con = get_connection()
+    cur = con.cursor()
+    cur.execute("""
+        INSERT INTO consents (username, consent_text, accepted, accepted_on)
+        VALUES (?, ?, ?, ?)
+    """, (
+        username,
+        "I agree that my placement profile and application information may be used by the placement department for recruitment activities.",
+        1 if accepted else 0,
+        datetime.now().strftime("%Y-%m-%d %H:%M")
+    ))
+    con.commit()
+    con.close()
+
+def consent_status(username):
+    con = get_connection()
+    cur = con.cursor()
+    cur.execute("""
+        SELECT accepted FROM consents
+        WHERE username=? ORDER BY id DESC LIMIT 1
+    """, (username,))
+    row = cur.fetchone()
+    con.close()
+    return bool(row[0]) if row else False
+
+# ---------------------- SIMPLE SKILL MATCH ------------------
+
+def skill_match(student_skills, required_skills):
+    """Simple keyword overlap; does not require scikit-learn."""
+    student_set = {
+        item.strip().lower()
+        for item in student_skills.replace(";", ",").split(",")
+        if item.strip()
+    }
+    required_set = {
+        item.strip().lower()
+        for item in required_skills.replace(";", ",").split(",")
+        if item.strip()
+    }
+
+    if not required_set:
+        return 100, [], []
+    matched = sorted(student_set.intersection(required_set))
+    missing = sorted(required_set.difference(student_set))
+    percentage = round((len(matched) / len(required_set)) * 100)
+    return percentage, matched, missing
+
+def is_eligible(student, job):
+    job_id, company, role, description, branch, min_cgpa, req_skills, deadline = job
+    branch_ok = branch == "Any" or branch.lower() == student["branch"].lower()
+    cgpa_ok = float(student["cgpa"] or 0) >= float(min_cgpa or 0)
+    deadline_ok = deadline >= str(date.today())
+    return branch_ok and cgpa_ok and deadline_ok
+
+# ------------------------- APP START ------------------------
+
+setup_database()
+
+if "user" not in st.session_state:
+    st.session_state.user = None
 
 st.title("🎓 AI-Powered Smart Placement Tracker")
+st.caption("A student-friendly campus recruitment management application")
 
-st.caption(
-    "A student-friendly campus placement management system"
-)
+# -------------------------- LOGIN ---------------------------
 
-
-# ==========================================
-# LOGIN AND REGISTRATION
-# ==========================================
-
-if not st.session_state.logged_in:
-
-    login_tab, register_tab, admin_tab = st.tabs(
-        ["Student Login", "Register", "Admin Login"]
-    )
-
-    # STUDENT LOGIN
+if st.session_state.user is None:
+    login_tab, register_tab = st.tabs(["Login", "Student Registration"])
 
     with login_tab:
+        st.subheader("Login")
+        role_choice = st.selectbox("Login as", ["Student", "Admin"])
+        login_username = st.text_input("Username", key="login_username")
+        login_password = st.text_input("Password", type="password", key="login_password")
 
-        st.subheader("Student Login")
-
-        username = st.text_input(
-            "Username",
-            key="login_user"
-        )
-
-        password = st.text_input(
-            "Password",
-            type="password",
-            key="login_pass"
-        )
-
-        if st.button("Login"):
-
-            con = connect()
-
-            user = con.execute(
-                "SELECT password,salt FROM users WHERE username=?",
-                (username,)
-            ).fetchone()
-
-            con.close()
-
-            if user and hash_password(password, user[1]) == user[0]:
-
-                st.session_state.logged_in = True
-                st.session_state.username = username
-
+        if st.button("Login", type="primary"):
+            account = authenticate(
+                login_username.strip(),
+                login_password,
+                role_choice.lower()
+            )
+            if account:
+                st.session_state.user = account
                 st.rerun()
-
             else:
-                st.error("Incorrect username or password.")
+                st.error("Invalid username, password, or account type.")
 
-    # STUDENT REGISTRATION
+        st.info("Default admin login: username `admin`, password `Admin@123`. Change this before real use.")
 
     with register_tab:
-
         st.subheader("Create Student Account")
-
-        name = st.text_input("Full Name")
-
-        new_user = st.text_input("Create Username")
-
-        new_pass = st.text_input(
-            "Create Password",
-            type="password"
-        )
-
-        confirm = st.text_input(
-            "Confirm Password",
-            type="password"
-        )
-
-        if st.button("Register"):
-
-            if not name or not new_user or not new_pass:
-
-                st.error("Please fill all fields.")
-
-            elif new_pass != confirm:
-
-                st.error("Passwords do not match.")
-
-            elif len(new_pass) < 6:
-
-                st.error(
-                    "Password must have at least 6 characters."
-                )
-
-            else:
-
-                salt = secrets.token_hex(16)
-
-                hashed = hash_password(new_pass, salt)
-
-                try:
-
-                    con = connect()
-
-                    con.execute(
-                        """
-                        INSERT INTO users
-                        (name,username,password,salt)
-                        VALUES (?,?,?,?)
-                        """,
-                        (name, new_user, hashed, salt)
-                    )
-
-                    con.commit()
-                    con.close()
-
-                    st.success(
-                        "Registration successful! Please log in."
-                    )
-
-                except sqlite3.IntegrityError:
-
-                    st.error("Username already exists.")
-
-    # ADMIN LOGIN
-
-    with admin_tab:
-
-        st.subheader("Administrator Login")
-
-        admin_password = st.text_input(
-            "Admin Password",
-            type="password"
-        )
-
-        if st.button("Admin Login"):
-
-            con = connect()
-
-            saved = con.execute(
-                "SELECT value FROM settings WHERE key=?",
-                ("admin_password",)
-            ).fetchone()
-
-            con.close()
-
-            if saved and hashlib.sha256(
-                admin_password.encode()
-            ).hexdigest() == saved[0]:
-
-                st.session_state.logged_in = True
-                st.session_state.admin = True
-
-                st.rerun()
-
-            else:
-
-                st.error("Incorrect admin password.")
-
-    st.stop()
-
-
-# ==========================================
-# STUDENT DASHBOARD
-# ==========================================
-
-if not st.session_state.admin:
-
-    username = st.session_state.username
-
-    st.sidebar.title("Student Menu")
-
-    page = st.sidebar.radio(
-        "Choose Section",
-        [
-            "Dashboard",
-            "My Profile",
-            "Job Opportunities",
-            "My Applications",
-            "Skill Matching",
-            "Placement Deadlines"
-        ]
-    )
-
-    if st.sidebar.button("Logout"):
-
-        st.session_state.logged_in = False
-        st.session_state.username = ""
-
-        st.rerun()
-
-    con = connect()
-
-    # STUDENT DASHBOARD
-
-    if page == "Dashboard":
-
-        st.header("Student Dashboard")
-
-        user = con.execute(
-            """
-            SELECT name,branch,semester,cgpa
-            FROM users
-            WHERE username=?
-            """,
-            (username,)
-        ).fetchone()
-
-        total = con.execute(
-            """
-            SELECT COUNT(*)
-            FROM applications
-            WHERE username=?
-            """,
-            (username,)
-        ).fetchone()[0]
-
-        st.write(
-            "Welcome,",
-            user[0] if user else username
-        )
-
-        a, b, c = st.columns(3)
-
-        a.metric("Applications", total)
-
-        b.metric(
-            "Branch",
-            user[1] or "Not added"
-        )
-
-        c.metric(
-            "CGPA",
-            user[3] or 0
-        )
-
-        st.info(
-            "Use the menu to manage your placement activities."
-        )
-
-    # MY PROFILE
-
-    elif page == "My Profile":
-
-        st.header("My Student Profile")
-
-        user = con.execute(
-            """
-            SELECT name,branch,semester,cgpa,skills
-            FROM users
-            WHERE username=?
-            """,
-            (username,)
-        ).fetchone()
-
-        with st.form("profile"):
-
-            name = st.text_input(
-                "Full Name",
-                value=user[0] or ""
-            )
-
-            branch = st.text_input(
+        with st.form("register_form"):
+            reg_name = st.text_input("Full name")
+            reg_username = st.text_input("Create username")
+            reg_password = st.text_input("Create password", type="password")
+            reg_branch = st.selectbox(
                 "Branch",
-                value=user[1] or ""
+                ["CSE", "AIML", "ISE", "ECE", "EEE", "ME", "Civil", "Other"]
             )
+            reg_semester = st.selectbox("Semester", list(range(1, 9)), index=0)
+            reg_cgpa = st.number_input("CGPA", min_value=0.0, max_value=10.0,
+                                       value=0.0, step=0.1)
+            reg_skills = st.text_input("Skills (comma-separated)",
+                                       placeholder="Python, C, HTML")
+            submitted = st.form_submit_button("Register")
 
-            semester = st.text_input(
-                "Semester",
-                value=user[2] or ""
-            )
-
-            cgpa = st.number_input(
-                "CGPA",
-                0.0,
-                10.0,
-                float(user[3] or 0.0),
-                step=0.1
-            )
-
-            skills = st.text_area(
-                "Skills (separate using commas)",
-                value=user[4] or ""
-            )
-
-            save = st.form_submit_button("Save Profile")
-
-            if save:
-
-                con.execute(
-                    """
-                    UPDATE users
-                    SET name=?,branch=?,semester=?,cgpa=?,skills=?
-                    WHERE username=?
-                    """,
-                    (
-                        name,
-                        branch,
-                        semester,
-                        cgpa,
-                        skills,
-                        username
-                    )
+        if submitted:
+            if not reg_name.strip() or not reg_username.strip() or len(reg_password) < 6:
+                st.error("Enter your name and username. Password must contain at least 6 characters.")
+            else:
+                ok, message = create_user(
+                    reg_name.strip(), reg_username.strip(), reg_password,
+                    reg_branch, reg_semester, reg_cgpa, reg_skills.strip()
                 )
-
-                con.commit()
-
-                st.success("Profile saved successfully!")
-
-    # JOB OPPORTUNITIES
-
-    elif page == "Job Opportunities":
-
-        st.header("Available Job Opportunities")
-
-        jobs = con.execute(
-            "SELECT * FROM jobs ORDER BY id DESC"
-        ).fetchall()
-
-        if not jobs:
-
-            st.info("No jobs have been added yet.")
-
-        for job in jobs:
-
-            with st.container(border=True):
-
-                st.subheader(job[1])
-
-                st.write("Role:", job[2])
-
-                st.write("Required Skills:", job[3])
-
-                st.write("Deadline:", job[4])
-
-                existing = con.execute(
-                    """
-                    SELECT id FROM applications
-                    WHERE username=? AND job_id=?
-                    """,
-                    (username, job[0])
-                ).fetchone()
-
-                if existing:
-
-                    st.info("You have already applied.")
-
-                elif st.button(
-                    "Apply Now",
-                    key=f"apply{job[0]}"
-                ):
-
-                    con.execute(
-                        """
-                        INSERT INTO applications
-                        (username,job_id)
-                        VALUES (?,?)
-                        """,
-                        (username, job[0])
-                    )
-
-                    con.commit()
-
-                    st.success("Application submitted!")
-
-                    st.rerun()
-
-    # MY APPLICATIONS
-
-    elif page == "My Applications":
-
-        st.header("My Job Applications")
-
-        records = con.execute(
-            """
-            SELECT jobs.company,jobs.role,applications.status
-            FROM applications
-            JOIN jobs
-            ON jobs.id=applications.job_id
-            WHERE applications.username=?
-            """,
-            (username,)
-        ).fetchall()
-
-        if records:
-
-            for record in records:
-
-                st.write("**Company:**", record[0])
-
-                st.write("**Role:**", record[1])
-
-                st.write("**Status:**", record[2])
-
-                st.divider()
-
-        else:
-
-            st.info(
-                "You have not applied for any jobs."
-            )
-
-    # AI-BASED SKILL MATCHING
-
-    elif page == "Skill Matching":
-
-        st.header("AI-Based Job Recommendations")
-
-        from sklearn.feature_extraction.text import TfidfVectorizer
-
-        from sklearn.metrics.pairwise import cosine_similarity
-
-        user = con.execute(
-            """
-            SELECT skills
-            FROM users
-            WHERE username=?
-            """,
-            (username,)
-        ).fetchone()
-
-        student_skills = {
-            x.strip().lower()
-            for x in (user[0] or "").split(",")
-            if x.strip()
-        }
-
-        jobs = con.execute(
-            "SELECT * FROM jobs"
-        ).fetchall()
-
-        if not jobs:
-
-            st.info("No job opportunities available.")
-
-        elif not student_skills:
-
-            st.warning(
-                "Add your skills in My Profile first."
-            )
-
-        else:
-
-            student_text = " ".join(
-                sorted(student_skills)
-            )
-
-            job_texts = [
-                f"{job[2] or ''} {job[3] or ''}"
-                for job in jobs
-            ]
-
-            documents = [student_text] + job_texts
-
-            vectorizer = TfidfVectorizer(
-                token_pattern=r"(?u)\b\w+\b"
-            )
-
-            matrix = vectorizer.fit_transform(documents)
-
-            scores = cosine_similarity(
-                matrix[0:1],
-                matrix[1:]
-            )[0]
-
-            results = sorted(
-                zip(jobs, scores),
-                key=lambda item: item[1],
-                reverse=True
-            )
-
-            st.subheader("Recommended Jobs")
-
-            for job, score in results:
-
-                required = {
-                    x.strip().lower()
-                    for x in (job[3] or "").split(",")
-                    if x.strip()
-                }
-
-                matched = student_skills.intersection(
-                    required
-                )
-
-                missing = required - student_skills
-
-                with st.container(border=True):
-
-                    st.subheader(job[1])
-
-                    st.write("Role:", job[2])
-
-                    st.write(
-                        "AI Text Similarity:",
-                        f"{score * 100:.1f}%"
-                    )
-
-                    st.write(
-                        "Your matching skills:",
-                        ", ".join(sorted(matched))
-                        if matched else "None"
-                    )
-
-                    st.write(
-                        "Skills you can learn:",
-                        ", ".join(sorted(missing))
-                        if missing else "None"
-                    )
-
-        st.caption(
-            "This recommendation uses TF-IDF and cosine similarity. "
-            "The percentage measures text similarity, not hiring probability."
-        )
-
-    # PLACEMENT DEADLINES
-
-    elif page == "Placement Deadlines":
-
-        st.header("Placement Deadlines")
-
-        deadlines = con.execute(
-            """
-            SELECT * FROM deadlines
-            ORDER BY deadline
-            """
-        ).fetchall()
-
-        today = date.today()
-
-        upcoming = 0
-        overdue = 0
-
-        for item in deadlines:
-
-            try:
-
-                deadline_date = date.fromisoformat(item[3])
-
-                if deadline_date >= today:
-
-                    upcoming += 1
-
+                if ok:
+                    st.success(message)
                 else:
+                    st.error(message)
 
-                    overdue += 1
-
-            except ValueError:
-
-                pass
-
-        a, b, c = st.columns(3)
-
-        a.metric("Total Deadlines", len(deadlines))
-
-        b.metric("Upcoming", upcoming)
-
-        c.metric("Overdue", overdue)
-
-        for item in deadlines:
-
-            st.write("**Company:**", item[1])
-
-            st.write("**Role:**", item[2])
-
-            st.write("**Deadline:**", item[3])
-
-            st.divider()
-
-    con.close()
-
-
-# ==========================================
-# ADMIN DASHBOARD
-# ==========================================
+# ------------------------ LOGGED IN -------------------------
 
 else:
+    user = st.session_state.user
+    with st.sidebar:
+        st.write(f"Logged in: **{user['name']}**")
+        st.write(f"Account type: **{user['role'].title()}**")
+        if st.button("Logout"):
+            st.session_state.user = None
+            st.rerun()
 
-    st.sidebar.title("Admin Panel")
+    # ========================= ADMIN =========================
+    if user["role"] == "admin":
+        st.header("Admin Dashboard")
 
-    page = st.sidebar.radio(
-        "Admin Menu",
-        [
-            "Admin Dashboard",
-            "Manage Students",
-            "Manage Jobs",
-            "View Applications",
-            "Manage Deadlines",
-            "Change Admin Password"
-        ]
-    )
-
-    if st.sidebar.button("Logout"):
-
-        st.session_state.logged_in = False
-        st.session_state.admin = False
-
-        st.rerun()
-
-    con = connect()
-
-    # ADMIN DASHBOARD
-
-    if page == "Admin Dashboard":
-
-        st.header("Administrator Dashboard")
-
-        students = con.execute(
-            "SELECT COUNT(*) FROM users"
+        jobs = get_jobs()
+        applications = get_all_applications()
+        students_count_con = get_connection()
+        students_count = students_count_con.execute(
+            "SELECT COUNT(*) FROM users WHERE role='student'"
         ).fetchone()[0]
+        students_count_con.close()
 
-        jobs = con.execute(
-            "SELECT COUNT(*) FROM jobs"
-        ).fetchone()[0]
+        col1, col2, col3, col4 = st.columns(4)
+        col1.metric("Registered students", students_count)
+        col2.metric("Job opportunities", len(jobs))
+        col3.metric("Applications", len(applications))
+        col4.metric("Shortlisted", sum(1 for a in applications if a[6] == "Shortlisted"))
 
-        applications = con.execute(
-            "SELECT COUNT(*) FROM applications"
-        ).fetchone()[0]
+        admin_tabs = st.tabs([
+            "Add Job", "Manage Jobs", "Applications & Shortlisting",
+            "Student Records", "Consent Records"
+        ])
 
-        deadlines = con.execute(
-            "SELECT COUNT(*) FROM deadlines"
-        ).fetchone()[0]
+        with admin_tabs[0]:
+            st.subheader("Add a Company / Job Opportunity")
+            with st.form("add_job_form"):
+                company = st.text_input("Company name")
+                job_role = st.text_input("Job role")
+                description = st.text_area("Job description")
+                eligible_branch = st.selectbox(
+                    "Eligible branch", ["Any", "CSE", "AIML", "ISE", "ECE", "EEE", "ME", "Civil", "Other"]
+                )
+                min_cgpa = st.number_input("Minimum CGPA", 0.0, 10.0, 0.0, 0.1)
+                required_skills = st.text_input(
+                    "Required skills (comma-separated)",
+                    placeholder="Python, SQL, Communication"
+                )
+                job_deadline = st.date_input("Application deadline", min_value=date.today())
+                add_submitted = st.form_submit_button("Publish Job")
 
-        a, b = st.columns(2)
-
-        a.metric("Registered Students", students)
-
-        b.metric("Job Opportunities", jobs)
-
-        a, b = st.columns(2)
-
-        a.metric("Applications", applications)
-
-        b.metric("Placement Deadlines", deadlines)
-
-        st.info(
-            "Manage students, jobs, applications and deadlines here."
-        )
-
-    # MANAGE STUDENTS
-
-    elif page == "Manage Students":
-
-        st.header("Registered Students")
-
-        students = con.execute(
-            """
-            SELECT name,username,branch,semester,cgpa,skills
-            FROM users
-            ORDER BY id DESC
-            """
-        ).fetchall()
-
-        for student in students:
-
-            with st.container(border=True):
-
-                st.write("**Name:**", student[0])
-
-                st.write("**Username:**", student[1])
-
-                st.write("**Branch:**", student[2])
-
-                st.write("**Semester:**", student[3])
-
-                st.write("**CGPA:**", student[4])
-
-                st.write("**Skills:**", student[5])
-
-    # MANAGE JOBS
-
-    elif page == "Manage Jobs":
-
-        st.header("Manage Job Opportunities")
-
-        with st.form("add_job"):
-
-            company = st.text_input("Company Name")
-
-            role = st.text_input("Job Role")
-
-            skills = st.text_input(
-                "Required Skills (comma separated)"
-            )
-
-            deadline = st.date_input(
-                "Application Deadline"
-            )
-
-            add = st.form_submit_button("Add Job")
-
-            if add:
-
-                if company and role:
-
-                    con.execute(
-                        """
-                        INSERT INTO jobs
-                        (company,role,skills,deadline)
-                        VALUES (?,?,?,?)
-                        """,
-                        (
-                            company,
-                            role,
-                            skills,
-                            str(deadline)
-                        )
-                    )
-
-                    con.commit()
-
-                    st.success("Job added successfully!")
-
+            if add_submitted:
+                if company.strip() and job_role.strip():
+                    add_job(company.strip(), job_role.strip(), description,
+                            eligible_branch, min_cgpa, required_skills,
+                            job_deadline, user["username"])
+                    st.success("Job opportunity published.")
                     st.rerun()
-
                 else:
-
-                    st.error("Enter company and role.")
-
-        st.subheader("Existing Jobs")
-
-        jobs = con.execute(
-            "SELECT * FROM jobs"
-        ).fetchall()
-
-        for job in jobs:
-
-            st.write(job[1], "-", job[2])
-
-            if st.button(
-                "Delete Job",
-                key=f"deletejob{job[0]}"
-            ):
-
-                con.execute(
-                    "DELETE FROM jobs WHERE id=?",
-                    (job[0],)
-                )
-
-                con.execute(
-                    "DELETE FROM applications WHERE job_id=?",
-                    (job[0],)
-                )
-
-                con.commit()
-
-                st.rerun()
-
-    # VIEW APPLICATIONS
-
-    elif page == "View Applications":
-
-        st.header("Student Applications")
-
-        records = con.execute(
-            """
-            SELECT applications.id,users.name,
-            users.username,jobs.company,jobs.role,
-            applications.status
-            FROM applications
-            JOIN users
-            ON users.username=applications.username
-            JOIN jobs
-            ON jobs.id=applications.job_id
-            ORDER BY applications.id DESC
-            """
-        ).fetchall()
-
-        for record in records:
-
-            with st.container(border=True):
-
-                st.write("**Student:**", record[1])
-
-                st.write("**Username:**", record[2])
-
-                st.write("**Company:**", record[3])
-
-                st.write("**Role:**", record[4])
-
-                statuses = [
-                    "Applied",
-                    "Shortlisted",
-                    "Selected",
-                    "Rejected"
-                ]
-
-                current_status = (
-                    record[5]
-                    if record[5] in statuses
-                    else "Applied"
-                )
-
-                status = st.selectbox(
-                    "Application Status",
-                    statuses,
-                    index=statuses.index(current_status),
-                    key=f"status{record[0]}"
-                )
-
-                if st.button(
-                    "Update Status",
-                    key=f"update{record[0]}"
-                ):
-
-                    con.execute(
-                        """
-                        UPDATE applications
-                        SET status=?
-                        WHERE id=?
-                        """,
-                        (status, record[0])
-                    )
-
-                    con.commit()
-
-                    st.success("Status updated!")
-
-                    st.rerun()
-
-    # MANAGE DEADLINES
-
-    elif page == "Manage Deadlines":
-
-        st.header("Manage Placement Deadlines")
-
-        with st.form("add_deadline"):
-
-            company = st.text_input("Company")
-
-            role = st.text_input("Role")
-
-            deadline = st.date_input("Deadline")
-
-            add = st.form_submit_button("Add Deadline")
-
-            if add:
-
-                if company and role:
-
-                    con.execute(
-                        """
-                        INSERT INTO deadlines
-                        (company,role,deadline)
-                        VALUES (?,?,?)
-                        """,
-                        (
-                            company,
-                            role,
-                            str(deadline)
-                        )
-                    )
-
-                    con.commit()
-
-                    st.success("Deadline added!")
-
-                    st.rerun()
-
-                else:
-
-                    st.error("Enter company and role.")
-
-        st.subheader("Existing Deadlines")
-
-        records = con.execute(
-            "SELECT * FROM deadlines"
-        ).fetchall()
-
-        for item in records:
-
-            st.write(
-                item[1],
-                "-",
-                item[2],
-                "-",
-                item[3]
-            )
-
-            if st.button(
-                "Delete Deadline",
-                key=f"deldeadline{item[0]}"
-            ):
-
-                con.execute(
-                    "DELETE FROM deadlines WHERE id=?",
-                    (item[0],)
-                )
-
-                con.commit()
-
-                st.rerun()
-
-    # CHANGE ADMIN PASSWORD
-
-    elif page == "Change Admin Password":
-
-        st.header("Change Admin Password")
-
-        old = st.text_input(
-            "Current Password",
-            type="password"
-        )
-
-        new = st.text_input(
-            "New Password",
-            type="password"
-        )
-
-        confirm = st.text_input(
-            "Confirm New Password",
-            type="password"
-        )
-
-        if st.button("Change Password"):
-
-            saved = con.execute(
-                "SELECT value FROM settings WHERE key=?",
-                ("admin_password",)
-            ).fetchone()
-
-            if hashlib.sha256(
-                old.encode()
-            ).hexdigest() != saved[0]:
-
-                st.error("Incorrect current password.")
-
-            elif len(new) < 8:
-
-                st.error(
-                    "New password must have at least 8 characters."
-                )
-
-            elif new != confirm:
-
-                st.error("Passwords do not match.")
-
+                    st.error("Company name and job role are required.")
+
+        with admin_tabs[1]:
+            st.subheader("Published Job Opportunities")
+            if jobs:
+                for job in jobs:
+                    with st.expander(f"{job[1]} — {job[2]}"):
+                        st.write(job[3] or "No description provided.")
+                        st.write(f"Branch: {job[4]} | Minimum CGPA: {job[5]}")
+                        st.write(f"Required skills: {job[6] or 'Not specified'}")
+                        st.write(f"Deadline: {job[7]}")
             else:
+                st.info("No job opportunities have been added.")
 
-                hashed = hashlib.sha256(
-                    new.encode()
-                ).hexdigest()
+        with admin_tabs[2]:
+            st.subheader("Review Applications and Update Status")
+            if applications:
+                for app in applications:
+                    app_id, name, username, company, role, applied_on, status, branch, cgpa = app
+                    with st.expander(f"{name} — {company} / {role} — {status}"):
+                        st.write(f"Username: {username}")
+                        st.write(f"Branch: {branch} | CGPA: {cgpa}")
+                        st.write(f"Applied on: {applied_on}")
+                        new_status = st.selectbox(
+                            "Application status",
+                            ["Applied", "Shortlisted", "Selected", "Rejected"],
+                            index=["Applied", "Shortlisted", "Selected", "Rejected"].index(status),
+                            key=f"status_{app_id}"
+                        )
+                        if st.button("Save status", key=f"save_{app_id}"):
+                            update_application_status(app_id, new_status)
+                            st.success("Application status updated.")
+                            st.rerun()
+            else:
+                st.info("No student applications yet.")
 
-                con.execute(
-                    """
-                    UPDATE settings
-                    SET value=?
-                    WHERE key=?
-                    """,
-                    (hashed, "admin_password")
+        with admin_tabs[3]:
+            st.subheader("Registered Student Records")
+            con = get_connection()
+            student_rows = con.execute("""
+                SELECT name, username, branch, semester, cgpa, skills
+                FROM users WHERE role='student' ORDER BY name
+            """).fetchall()
+            con.close()
+            if student_rows:
+                st.dataframe(
+                    [{
+                        "Name": r[0], "Username": r[1], "Branch": r[2],
+                        "Semester": r[3], "CGPA": r[4], "Skills": r[5]
+                    } for r in student_rows],
+                    use_container_width=True,
+                    hide_index=True
                 )
+            else:
+                st.info("No students have registered.")
 
-                con.commit()
-
-                st.success(
-                    "Admin password changed successfully!"
+        with admin_tabs[4]:
+            st.subheader("Student Consent Records")
+            con = get_connection()
+            consent_rows = con.execute("""
+                SELECT username, accepted, accepted_on
+                FROM consents ORDER BY id DESC
+            """).fetchall()
+            con.close()
+            if consent_rows:
+                st.dataframe(
+                    [{
+                        "Username": r[0],
+                        "Consent": "Accepted" if r[1] else "Not accepted",
+                        "Date": r[2]
+                    } for r in consent_rows],
+                    use_container_width=True,
+                    hide_index=True
                 )
+            else:
+                st.info("No consent responses have been recorded.")
 
-    con.close()
+    # ======================== STUDENT ========================
+    else:
+        student = get_student(user["username"])
+        st.header(f"Welcome, {student['name']}")
+
+        student_tabs = st.tabs([
+            "Dashboard", "My Profile", "Job Opportunities",
+            "My Applications", "Skill Matching", "Consent"
+        ])
+
+        with student_tabs[0]:
+            my_apps = get_student_applications(user["username"])
+            st.subheader("Student Dashboard")
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Available opportunities", len(get_jobs()))
+            c2.metric("Applications submitted", len(my_apps))
+            c3.metric("Shortlisted", sum(1 for a in my_apps if a[4] == "Shortlisted"))
+
+            st.markdown("#### Recent application activity")
+            if my_apps:
+                st.dataframe(
+                    [{
+                        "Company": a[1], "Role": a[2],
+                        "Applied on": a[3], "Status": a[4],
+                        "Deadline": a[5]
+                    } for a in my_apps],
+                    use_container_width=True,
+                    hide_index=True
+                )
+            else:
+                st.info("You have not applied for any job yet.")
+
+        with student_tabs[1]:
+            st.subheader("Student Profile")
+            with st.form("profile_form"):
+                profile_name = st.text_input("Full name", student["name"])
+                profile_branch = st.selectbox(
+                    "Branch",
+                    ["CSE", "AIML", "ISE", "ECE", "EEE", "ME", "Civil", "Other"],
+                    index=(["CSE", "AIML", "ISE", "ECE", "EEE", "ME", "Civil", "Other"].index(student["branch"])
+                           if student["branch"] in ["CSE", "AIML", "ISE", "ECE", "EEE", "ME", "Civil", "Other"] else 0)
+                )
+                profile_semester = st.selectbox(
+                    "Semester", list(range(1, 9)),
+                    index=max(0, min(7, int(student["semester"] o
